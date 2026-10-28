@@ -1,0 +1,11 @@
+client/node_modules/
+server/src/node_modules/
+dist/
+.env
+server/src/.env
+client/.env
+npm-debug.log*
+*.log
+*.sh
+*.md
+
