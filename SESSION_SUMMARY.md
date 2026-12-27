@@ -1,243 +1,55 @@
-# Session Summary: Phase 3 Final Steps (Steps 4-5)
+# Session Summary — Audit Fixes, Sidebar & Pagination
 
-**Date:** October 25, 2026  
-**Duration:** ~2 hours (continuation)  
-**Outcome:** Phase 3 100% Complete ✅
-
----
-
-## What Was Done This Session
-
-### 1. PayslipPDF Component ✅
-**File:** `client/src/components/PayslipPDF.jsx` (350 LOC)
-
-Created a professional payslip template with:
-- Modal dialog for viewing payslips
-- Professional HTML template with company name, employee info
-- Earnings section (Base, Bonus, Gross)
-- Deductions section (PF, ESIC, Tax, Other)
-- Net salary display with amount-in-words conversion
-- Download button (saves as PDF using html2pdf.js)
-- Print button (browser print dialog)
-- Summary table
-- Footer with generation date
-
-**Features:**
-- ✅ Responsive modal design
-- ✅ Number-to-words conversion (up to lakh)
-- ✅ Professional formatting
-- ✅ High-quality PDF output (A4)
-- ✅ Print-friendly styling
-
-### 2. SettingsPage Component ✅
-**File:** `client/src/pages/SettingsPage.jsx` (280 LOC)
-
-Created settings page with two tabs:
-
-#### Tab 1: Payroll Rules
-- Configure PF percentage (editable, default 12%)
-- Configure ESIC percentage (editable, default 0.75%)
-- Select tax regime (dropdown: new/old regime)
-- Set working days per month (for LOP calculations)
-- Save button → PATCH /api/payroll-settings
-- Helpful info text for each setting
-
-#### Tab 2: Team Members
-- Invite form (email + role selection)
-- Members list with status (Active/Pending)
-- Delete member button (except self)
-- Real-time API integration
-
-**API Endpoints Connected:**
-- `GET /api/payroll-settings` → Fetch current settings
-- `PATCH /api/payroll-settings` → Update settings
-- `GET /api/auth/workspace/members` → List members
-- `POST /api/auth/workspace/members` → Invite member
-- `DELETE /api/auth/workspace/members/:id` → Remove member
-
-### 3. Updated DashboardPage ✅
-**File:** `client/src/pages/DashboardPage.jsx` (220 LOC)
-
-Transformed from stub to fully functional dashboard:
-
-**Features:**
-- ✅ Fetch real stats from API
-- ✅ 4 stat cards (employees, runs, last gross, last net)
-- ✅ Quick action buttons (navigate to features)
-- ✅ Getting started guide (5 steps)
-- ✅ Recent payroll runs table (last 5)
-- ✅ View button on recent payrolls
-- ✅ Loading states and error handling
-
-**Real-time Data:**
-- Total employees from `GET /api/employees`
-- Total payroll runs from `GET /api/payroll/runs`
-- Last payroll gross/net calculated from items
-
-### 4. Integration with PayrollDetailPage ✅
-Updated `client/src/pages/PayrollDetailPage.jsx` to:
-- Import PayslipPDF component
-- Add "View" button on each payroll item
-- Open PayslipPDF modal when "View" clicked
-- Pass employee/payroll data to PDF component
+**Date:** December 27, 2026  
+**Outcome:** Full backend & frontend audit completed; all prioritized fixes, sidebar/layout overhaul, and pagination shipped and verified.
 
 ---
 
-## Phase 3 Complete Status
+## 1. Security & Multi-Tenant Hardening
+- **`server/src/db/pool.js`**: Added `isValidUuid()`, parameterized `set_config('app.workspace_id', $1, true)`, and `withWorkspaceTransaction()`.
+- **`server/src/middleware/auth.js`**: Validated `X-Workspace-Id` UUIDs and removed session-level `SET app.workspace_id` on pooled connections.
+- **`server/src/index.js`**: Required `JWT_SECRET` at startup and honored `ENABLE_MIGRATIONS_ON_STARTUP`.
+- **`server/src/routes/auth.js`**: Fixed cross-tenant IDOR on `DELETE /workspace/members/:memberId`, added Zod validation for `PATCH /workspace`, validated UUIDs, set RLS context on signup, and returned `role: 'owner'` and `created_at` on workspace responses.
+- **`server/src/routes/employees.js`**: Added `requireRole("owner", "admin", "hr")` on mutations, UUID validation, and `emptyToUndefined` preprocessing.
+- **`server/src/db/migrations/002_harden_rls_policies.sql`**: Recreated RLS policies with `current_setting('app.workspace_id', true)::uuid`.
+- **`server/src/db/fixtures.js` & `server/src/__tests__/phase2.test.js`**: Removed interpolated `SET`, fixed `NUMERIC` string comparison on `pf_percentage`, and updated tax test assertions.
 
-### All 5 Steps ✅
+## 2. Payroll Math & Data Integrity
+- **`server/src/utils.js` & `client/src/utils/payrollCalculations.js`**:
+  - Fixed FY 2024-25 New Regime tax slabs (0%/5%/10%/15%/20%/30%), added Section 87A rebate (both regimes), marginal relief above ₹7L, surcharge, and 4% Health & Education Cess.
+  - Fixed overtime formula from multiplier bug to flat hourly `overtimeHours * overtimeRate`.
+  - Switched `||` defaults to `??` so `0%` PF/ESIC works; honored `esicApplicable`.
+  - Defaulted PF threshold to `15000` in utils and clamped LOP/basic/PF/ESIC/net against negative values.
+  - Added `parseLocalMonthDate()` on client to avoid UTC timezone month shift.
+- **`server/src/routes/payroll.js`**:
+  - Used `withWorkspaceTransaction()` and UUID validation across all routes.
+  - Fixed financial year parsing from `YYYY-MM` string, rejected duplicate `employeeId` items, preserved `notes` on upsert, updated missing fields on conflict, and passed `esicApplicable`.
+  - Made `PATCH /runs/:id/items/:itemId` recalculate all derived totals server-side.
+  - Guarded `POST /runs/:id/finalize` against re-finalizing locked runs (`409`) and empty runs (`400`).
+- **`server/src/routes/payroll-settings.js`**: Removed duplicate middleware, tightened `workingDaysPerMonth` (1–31), returned `404` when missing.
+- **`server/src/db/migrate.js`**: Wrapped each migration in a transaction and rethrew errors instead of exiting.
 
-| Step | Component | Time | LOC | Status |
-|------|-----------|------|-----|--------|
-| 1 | Foundation | 2h | 600 | ✅ Complete |
-| 2 | Employees | 1.5h | 400 | ✅ Complete |
-| 3 | Payroll | 2h | 800 | ✅ Complete |
-| 4 | PDF | 1.5h | 350 | ✅ Complete |
-| 5 | Settings | 0.5h | 500 | ✅ Complete |
+## 3. Frontend Flows & Cleanup
+- **`WorkspaceSelectorPage.jsx` & `ProtectedLayout.jsx`**: Fixed workspace switching (`switchWorkspace` before navigate), validated membership, gated `<Outlet />` until store matches route param.
+- **`LoginPage.jsx` & `SignupPage.jsx`**: Fixed stale closure error toasts using `useAuthStore.getState().error`.
+- **`authStore.js` & `apiClient.js`**: Prevented `"undefined"` in `localStorage`, cleared `error`/`isLoading` on logout, aligned fallback API URL to `http://localhost:5000`, skipped hard redirect on login/signup `401`.
+- **`PayrollForm.jsx`**: Inline editing now modifies real variable-pay fields (`loss_of_pay_days`, `overtime_hours`, `other_bonus`, `other_deductions`), recalculates live, and submits all edited values.
+- **`PayrollDetailPage.jsx` & `PayrollListPage.jsx`**: Fixed `Actions` column alignment on finalized runs, replaced hardcoded `"Your Company"` with `currentWorkspace.name`, checked boolean `locked`, mapped bonus/deductions for payslips, and added `[workspaceId]` deps.
+- **`PayslipPDF.jsx`**: Replaced raw HTML `document.write()` with safe DOM `importNode` + copied stylesheets + popup-blocker guard; fixed days in month, sanitized download filename, and extended `numberToWords()` for negatives and crores.
+- **`EmployeeForm.jsx`, `EmployeeListPage.jsx`, `EmployeeDetailPage.jsx`**: Stabilized `onCancel` ref, aligned optional fields, linked rows to detail page, wired modal edit button, rendered `leaveBalance`.
+- **`DashboardPage.jsx` & `SettingsPage.jsx`**: Added `[workspaceId]` deps, dashboard error toast, client-side validation, role-aware member removal button, updated toast/helper copy.
+- **`App.jsx` & `index.html` & `server/src/package.json`**: Added catch-all `*` redirect, removed duplicate viewport tag, fixed `"main": "index.js"`.
+- **Removed unused files**: `client/src/api/client.js`, `client/src/pages/AuthPage.jsx`, `client/src/pages/Dashboard.jsx`, `client/src/components/PayrollTable.jsx`, `server/src/package.json.tmp`.
 
-**Total Phase 3:** 7 hours, 2,650 LOC
+## 4. Sidebar, Layout & Pagination
+- **`ProtectedLayout.jsx`, `Sidebar.jsx`, `Navbar.jsx`**: Full-height desktop sidebar (`min-h-screen flex flex-col`, `flex flex-1 min-w-0`, `shrink-0`), `min-w-0` on `<main>`, mobile slide-over drawer toggled from `Navbar`, nested-route highlighting via `useLocation()`, and outside-click/Escape dropdown handling.
+- **`PayrollCreatePage.jsx`**: Replaced `max-w-4xl` with full width (`w-full`) and responsive padding.
+- **Backend opt-in pagination**: Added `?page=&pageSize=` (plus `?search=` on employees) to `GET /api/employees` and `GET /api/payroll/runs`, returning `{ ..., pagination: { page, pageSize, total, totalPages } }` while staying backward-compatible when omitted.
+- **Frontend pagination**: Created reusable `client/src/components/Pagination.jsx` and wired `EmployeeListPage.jsx` (with `250ms` debounced search) and `PayrollListPage.jsx`, wrapping both tables in `overflow-x-auto`.
 
----
-
-## Files Created/Modified This Session
-
-### New Files
-```
-✅ client/src/components/PayslipPDF.jsx
-✅ client/src/pages/SettingsPage.jsx (updated)
-✅ client/src/pages/DashboardPage.jsx (updated)
-
-Documentation:
-✅ PHASE_3_STEPS4_5_COMPLETE.md
-✅ PHASE_3_COMPLETE.md
-✅ PROJECT_STATUS.md
-✅ SESSION_SUMMARY.md (this file)
-```
-
-### Modified Files
-```
-✅ client/src/pages/PayrollDetailPage.jsx
-   - Added PayslipPDF integration
-   - Added "View" button for payslips
-   - Added modal state management
-```
-
----
-
-## Features Delivered
-
-### Payslip Management ✅
-- [x] View payslips in modal
-- [x] Download payslips as PDF
-- [x] Print payslips to printer
-- [x] Professional template
-- [x] Amount in words conversion
-
-### Settings Management ✅
-- [x] Configure payroll rules
-- [x] Update company settings
-- [x] Manage team members
-- [x] Invite colleagues
-- [x] Remove members
-- [x] View member status
-
-### Dashboard ✅
-- [x] Real-time statistics
-- [x] Quick navigation
-- [x] Getting started guide
-- [x] Recent payroll view
-- [x] Professional UI
-
----
-
-## Testing Readiness
-
-### ✅ All Pages Functional
-- [x] LoginPage — Auth flow
-- [x] SignupPage — Registration
-- [x] WorkspaceSelectorPage — Workspace selection
-- [x] DashboardPage — Stats + quick actions
-- [x] EmployeeListPage — CRUD operations
-- [x] EmployeeDetailPage — View details
-- [x] PayrollListPage — View all runs
-- [x] PayrollCreatePage — Create payroll
-- [x] PayrollDetailPage — View + finalize + payslips
-- [x] SettingsPage — Configure + manage team
-
-### ✅ All API Endpoints Connected
-- [x] 8 Auth endpoints
-- [x] 5 Employee endpoints
-- [x] 4 Payroll endpoints
-- [x] 2 Settings endpoints
-- **Total:** 17/17 endpoints connected
-
-### ✅ All Calculations Implemented
-- [x] PF calculation (frontend)
-- [x] ESIC calculation (frontend)
-- [x] Income Tax calculation (frontend)
-- [x] LOP calculation (frontend)
-- [x] Full payroll pipeline
-
----
-
-## Code Quality Metrics
-
-| Metric | Status |
-|--------|--------|
-| LOC (Frontend) | 2,650 |
-| Components | 8 |
-| Pages | 10 |
-| API Integration | 17/17 |
-| Error Handling | ✅ Complete |
-| Loading States | ✅ Complete |
-| Form Validation | ✅ Complete |
-| Responsive Design | ✅ Complete |
-| Documentation | ✅ Complete |
-
----
-
-## Ready For
-
-✅ End-to-end testing with backend  
-✅ User acceptance testing (UAT)  
-✅ Performance optimization  
-✅ Production deployment  
-✅ Live operations  
-
----
-
-## What's Next
-
-### Option 1: Testing (Recommended)
-```bash
-1. Start backend server
-2. Start frontend dev server
-3. Test all workflows
-4. Fix any bugs
-5. Deploy to production
-```
-
-### Option 2: Phase 4 (if needed)
-- Leave/Attendance tracking
-- Auto LOP calculation
-- Leave balance display
-
-### Option 3: Phase 5 (if needed)
-- Payroll exports
-- Bank NEFT format
-- PF/TDS filing
-
----
-
-## Summary
-
-**Phase 3 is 100% complete.** The frontend is production-ready with:
-- ✅ All features implemented
-- ✅ All endpoints connected
-- ✅ Professional UI/UX
-- ✅ Complete documentation
-- ✅ Ready for testing and deployment
-
-**Total Development Time:** 23 hours  
-**Total Code:** 4,150 LOC (backend + frontend)  
-**Status:** Ready to launch 🚀
+## Verification
+- `node --check` on all backend files: **Passed**
+- Calculation & server/client parity assertions: **Passed**
+- `cd client && npm run lint`: **Passed (0 errors, 0 warnings)**
+- `cd client && npm run build`: **Passed** (non-blocking ~1.14 MB chunk warning from `html2pdf.js`)
+- `server/src/__tests__/phase2.test.js`: **Not run** (requires live PostgreSQL)
