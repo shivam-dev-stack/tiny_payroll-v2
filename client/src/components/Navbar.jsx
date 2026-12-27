@@ -1,9 +1,9 @@
 import { useNavigate } from 'react-router-dom';
-import { LogOut, ChevronDown } from 'lucide-react';
+import { LogOut, ChevronDown, Menu } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useEffect, useRef, useState } from 'react';
 
-export default function Navbar() {
+export default function Navbar({ onToggleSidebar }) {
   const navigate = useNavigate();
   const { user, currentWorkspace, workspaces, logout, switchWorkspace } = useAuth();
   const [showWorkspaceMenu, setShowWorkspaceMenu] = useState(false);
@@ -46,7 +46,17 @@ export default function Navbar() {
     <nav className="bg-white border-b border-gray-200">
       <div className="px-6 py-4 flex items-center justify-between">
         {/* Logo and workspace name */}
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
+          {onToggleSidebar && (
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              className="md:hidden p-2 -ml-2 rounded-lg text-gray-700 hover:bg-gray-100"
+              aria-label="Toggle navigation menu"
+            >
+              <Menu size={22} />
+            </button>
+          )}
           <div className="text-2xl font-bold text-brand-600">Payroll</div>
           {currentWorkspace && (
             <div className="hidden md:block">

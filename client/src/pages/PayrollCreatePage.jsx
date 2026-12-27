@@ -30,7 +30,7 @@ export default function PayrollCreatePage() {
       <h1 className="text-3xl font-bold text-gray-900 mb-8">Create Payroll Run</h1>
 
       {showForm ? (
-        <div className="bg-white rounded-lg shadow-lg p-8 max-w-4xl">
+        <div className="bg-white rounded-lg shadow-lg p-4 sm:p-6 lg:p-8 w-full">
           <PayrollForm onSuccess={handleSuccess} onCancel={handleCancel} />
         </div>
       ) : (

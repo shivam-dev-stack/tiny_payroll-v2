@@ -2,7 +2,6 @@ import { Router } from "express";
 import { z } from "zod";
 import {
   isValidUuid,
-  queryWithContext,
   setWorkspaceContext,
   withWorkspaceTransaction,
 } from "../db/pool.js";
@@ -48,24 +47,84 @@ const updateItemSchema = z
     message: "No fields to update",
   });
 
-// GET /api/payroll/runs — List payroll runs
+const listRunsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+});
+
+// GET /api/payroll/runs — List payroll runs (supports optional pagination)
 router.get("/runs", async (req, res, next) => {
   try {
-    const result = await queryWithContext(
-      `SELECT pr.id, pr.payroll_month, pr.financial_year, pr.status, 
-              pr.notes, pr.finalized_at, pr.locked, pr.created_at,
-              COUNT(DISTINCT pi.id) as employee_count,
-              COALESCE(SUM(pi.gross_salary), 0) as total_gross_salary,
-              COALESCE(SUM(pi.net_salary), 0) as total_net_salary
-       FROM payroll_runs pr
-       LEFT JOIN payroll_items pi ON pi.payroll_run_id = pr.id
-       WHERE pr.workspace_id = $1
-       GROUP BY pr.id
-       ORDER BY pr.payroll_month DESC`,
-      [req.workspace.id],
-      req.workspace.id
+    const { page, pageSize } = listRunsQuerySchema.parse(req.query);
+    const shouldPaginate = page !== undefined || pageSize !== undefined;
+    const currentPage = page ?? 1;
+    const limit = pageSize ?? 20;
+    const offset = (currentPage - 1) * limit;
+
+    const data = await withWorkspaceTransaction(
+      req.workspace.id,
+      async (client) => {
+        if (!shouldPaginate) {
+          const result = await client.query(
+            `SELECT pr.id, pr.payroll_month, pr.financial_year, pr.status, 
+                    pr.notes, pr.finalized_at, pr.locked, pr.created_at,
+                    COUNT(DISTINCT pi.id) as employee_count,
+                    COALESCE(SUM(pi.gross_salary), 0) as total_gross_salary,
+                    COALESCE(SUM(pi.net_salary), 0) as total_net_salary
+             FROM payroll_runs pr
+             LEFT JOIN payroll_items pi ON pi.payroll_run_id = pr.id
+             WHERE pr.workspace_id = $1
+             GROUP BY pr.id
+             ORDER BY pr.payroll_month DESC`,
+            [req.workspace.id]
+          );
+          const total = result.rows.length;
+          return {
+            payrollRuns: result.rows,
+            pagination: {
+              page: 1,
+              pageSize: total,
+              total,
+              totalPages: total > 0 ? 1 : 0,
+            },
+          };
+        }
+
+        const countResult = await client.query(
+          `SELECT COUNT(*)::int AS total FROM payroll_runs WHERE workspace_id = $1`,
+          [req.workspace.id]
+        );
+        const total = countResult.rows[0].total;
+        const totalPages = Math.ceil(total / limit);
+
+        const listResult = await client.query(
+          `SELECT pr.id, pr.payroll_month, pr.financial_year, pr.status, 
+                  pr.notes, pr.finalized_at, pr.locked, pr.created_at,
+                  COUNT(DISTINCT pi.id) as employee_count,
+                  COALESCE(SUM(pi.gross_salary), 0) as total_gross_salary,
+                  COALESCE(SUM(pi.net_salary), 0) as total_net_salary
+           FROM payroll_runs pr
+           LEFT JOIN payroll_items pi ON pi.payroll_run_id = pr.id
+           WHERE pr.workspace_id = $1
+           GROUP BY pr.id
+           ORDER BY pr.payroll_month DESC
+           LIMIT $2 OFFSET $3`,
+          [req.workspace.id, limit, offset]
+        );
+
+        return {
+          payrollRuns: listResult.rows,
+          pagination: {
+            page: currentPage,
+            pageSize: limit,
+            total,
+            totalPages,
+          },
+        };
+      }
     );
-    res.json({ payrollRuns: result.rows });
+
+    res.json(data);
   } catch (error) {
     console.error("Get payroll runs error:", error);
     next(error);

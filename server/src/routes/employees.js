@@ -22,19 +22,83 @@ const employeeSchema = z.object({
   joiningDate: z.preprocess(emptyToUndefined, z.string().date().optional()),
 });
 
-// GET /api/employees — List all employees
+const listQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+  search: z.string().trim().optional(),
+});
+
+// GET /api/employees — List active employees (supports optional pagination & search)
 router.get("/", async (req, res, next) => {
   try {
-    const result = await queryWithContext(
-      `SELECT id, workspace_id, full_name, email, designation, base_salary, 
-              overtime_rate, pan, uan, esic_id, active, created_at
-       FROM employees
-       WHERE workspace_id = $1 AND active = TRUE
-       ORDER BY created_at DESC`,
-      [req.workspace.id],
-      req.workspace.id
-    );
-    res.json({ employees: result.rows });
+    const { page, pageSize, search } = listQuerySchema.parse(req.query);
+    const shouldPaginate = page !== undefined || pageSize !== undefined;
+    const currentPage = page ?? 1;
+    const limit = pageSize ?? 20;
+    const offset = (currentPage - 1) * limit;
+
+    const conditions = ["workspace_id = $1", "active = TRUE"];
+    const baseParams = [req.workspace.id];
+    if (search) {
+      baseParams.push(`%${search}%`);
+      const idx = baseParams.length;
+      conditions.push(
+        `(full_name ILIKE $${idx} OR email ILIKE $${idx} OR designation ILIKE $${idx})`
+      );
+    }
+    const whereClause = conditions.join(" AND ");
+
+    const data = await withWorkspaceTransaction(req.workspace.id, async (client) => {
+      if (!shouldPaginate) {
+        const result = await client.query(
+          `SELECT id, workspace_id, full_name, email, designation, base_salary, 
+                  overtime_rate, pan, uan, esic_id, active, created_at
+           FROM employees
+           WHERE ${whereClause}
+           ORDER BY created_at DESC`,
+          baseParams
+        );
+        const total = result.rows.length;
+        return {
+          employees: result.rows,
+          pagination: {
+            page: 1,
+            pageSize: total,
+            total,
+            totalPages: total > 0 ? 1 : 0,
+          },
+        };
+      }
+
+      const countResult = await client.query(
+        `SELECT COUNT(*)::int AS total FROM employees WHERE ${whereClause}`,
+        baseParams
+      );
+      const total = countResult.rows[0].total;
+      const totalPages = Math.ceil(total / limit);
+
+      const listResult = await client.query(
+        `SELECT id, workspace_id, full_name, email, designation, base_salary, 
+                overtime_rate, pan, uan, esic_id, active, created_at
+         FROM employees
+         WHERE ${whereClause}
+         ORDER BY created_at DESC
+         LIMIT $${baseParams.length + 1} OFFSET $${baseParams.length + 2}`,
+        [...baseParams, limit, offset]
+      );
+
+      return {
+        employees: listResult.rows,
+        pagination: {
+          page: currentPage,
+          pageSize: limit,
+          total,
+          totalPages,
+        },
+      };
+    });
+
+    res.json(data);
   } catch (error) {
     console.error("Get employees error:", error);
     next(error);
