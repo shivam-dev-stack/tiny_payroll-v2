@@ -1,5 +1,5 @@
 import jwt from "jsonwebtoken";
-import pool from "../db/pool.js";
+import pool, { isValidUuid } from "../db/pool.js";
 
 export function requireAuth(req, res, next) {
   const header = req.headers.authorization;
@@ -18,13 +18,19 @@ export function requireAuth(req, res, next) {
   }
 }
 
-// Middleware: Verify workspace access and set RLS context
+// Middleware: Verify workspace access and attach workspace context.
+// Routes that query RLS-protected tables must use queryWithContext/withWorkspaceTransaction
+// so set_config('app.workspace_id', $1, true) runs inside a transaction on the same connection.
 export async function requireWorkspace(req, res, next) {
   const workspaceId = req.headers["x-workspace-id"];
   const userId = req.user?.id;
 
   if (!workspaceId) {
     return res.status(400).json({ message: "Missing X-Workspace-Id header" });
+  }
+
+  if (!isValidUuid(workspaceId)) {
+    return res.status(400).json({ message: "Invalid X-Workspace-Id header" });
   }
 
   if (!userId) {
@@ -48,11 +54,6 @@ export async function requireWorkspace(req, res, next) {
       id: workspaceId,
       role: result.rows[0].role,
     };
-
-    // Set RLS context for all future queries
-    await pool.query(
-      `SET app.workspace_id = '${workspaceId}'`
-    );
 
     return next();
   } catch (error) {

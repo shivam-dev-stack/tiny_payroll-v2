@@ -6,17 +6,18 @@ import Sidebar from './Sidebar';
 
 export default function ProtectedLayout() {
   const { workspaceId } = useParams();
-  const { currentWorkspaceId, setCurrentWorkspaceId, isAuthenticated } = useAuth();
+  const { currentWorkspaceId, workspaces, switchWorkspace, isAuthenticated } = useAuth();
+
+  const isMemberWorkspace = workspaces.some((w) => w.id === workspaceId);
 
   useEffect(() => {
-    if (isAuthenticated && !currentWorkspaceId) {
-      setCurrentWorkspaceId(workspaceId);
+    if (isAuthenticated && isMemberWorkspace && currentWorkspaceId !== workspaceId) {
+      switchWorkspace(workspaceId);
     }
-  }, [currentWorkspaceId, isAuthenticated, setCurrentWorkspaceId, workspaceId]);
+  }, [currentWorkspaceId, isAuthenticated, isMemberWorkspace, switchWorkspace, workspaceId]);
 
-  // Redirect only when an existing selection conflicts with the requested workspace.
-  if (isAuthenticated && currentWorkspaceId && currentWorkspaceId !== workspaceId) {
-    return <Navigate to={`/workspace/${currentWorkspaceId}/dashboard`} replace />;
+  if (isAuthenticated && !isMemberWorkspace) {
+    return <Navigate to="/workspaces" replace />;
   }
 
   return (
@@ -25,7 +26,11 @@ export default function ProtectedLayout() {
       <div className="flex">
         <Sidebar />
         <main className="flex-1 p-6 lg:p-8">
-          <Outlet />
+          {currentWorkspaceId === workspaceId ? (
+            <Outlet />
+          ) : (
+            <div className="p-8 text-center text-gray-600">Loading workspace...</div>
+          )}
         </main>
       </div>
     </div>

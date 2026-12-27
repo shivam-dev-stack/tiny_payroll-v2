@@ -4,9 +4,10 @@ import { useAuth } from '../hooks/useAuth';
 
 export default function WorkspaceSelectorPage() {
   const navigate = useNavigate();
-  const { workspaces, user, logout } = useAuth();
+  const { workspaces, user, logout, switchWorkspace } = useAuth();
 
   const handleSelectWorkspace = (workspaceId) => {
+    switchWorkspace(workspaceId);
     navigate(`/workspace/${workspaceId}/dashboard`);
   };
 
@@ -41,7 +42,11 @@ export default function WorkspaceSelectorPage() {
               </div>
               <h3 className="text-lg font-semibold text-gray-900 mb-1">{workspace.name}</h3>
               <p className="text-sm text-gray-600 mb-4">Click to enter this workspace</p>
-              <div className="text-xs text-gray-500">Created: {new Date(workspace.created_at).toLocaleDateString()}</div>
+              {workspace.created_at && !Number.isNaN(new Date(workspace.created_at).getTime()) && (
+                <div className="text-xs text-gray-500">
+                  Created: {new Date(workspace.created_at).toLocaleDateString()}
+                </div>
+              )}
             </button>
           ))}
         </div>

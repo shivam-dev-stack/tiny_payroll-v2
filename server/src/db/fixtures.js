@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import pool from "./pool.js";
+import pool, { queryWithContext, setWorkspaceContext } from "./pool.js";
 
 /**
  * Create a complete test workspace with users, employees, etc.
@@ -38,6 +38,9 @@ export async function createTestWorkspace(name = "Test Workspace") {
        VALUES ($1, $2, 'owner')`,
       [workspaceId, ownerId]
     );
+
+    // Set transaction-local RLS context before inserting into RLS-protected tables
+    await setWorkspaceContext(client, workspaceId);
 
     // Create payroll settings
     await client.query(
@@ -133,10 +136,11 @@ export async function testWorkspaceIsolation() {
     console.log(`✓ Created Workspace 2: ${ws2.workspace.name}`);
 
     // Query employees from WS1 context
-    await pool.query(
-      `SET app.workspace_id = '${ws1.workspace.id}'`
+    const ws1Employees = await queryWithContext(
+      "SELECT id, full_name FROM employees",
+      [],
+      ws1.workspace.id
     );
-    const ws1Employees = await pool.query("SELECT id, full_name FROM employees");
     console.log(
       `✓ WS1 sees ${ws1Employees.rows.length} employees (own employees)`
     );
@@ -148,10 +152,11 @@ export async function testWorkspaceIsolation() {
     }
 
     // Query employees from WS2 context
-    await pool.query(
-      `SET app.workspace_id = '${ws2.workspace.id}'`
+    const ws2Employees = await queryWithContext(
+      "SELECT id, full_name FROM employees",
+      [],
+      ws2.workspace.id
     );
-    const ws2Employees = await pool.query("SELECT id, full_name FROM employees");
     console.log(
       `✓ WS2 sees ${ws2Employees.rows.length} employees (own employees)`
     );

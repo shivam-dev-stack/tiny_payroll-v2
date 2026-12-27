@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
+import { useAuthStore } from '../stores/authStore';
 import toast from 'react-hot-toast';
 
 export default function SignupPage() {
   const navigate = useNavigate();
-  const { signup, isLoading, error } = useAuth();
+  const { signup, isLoading } = useAuth();
   const [formData, setFormData] = useState({
     email: '',
     password: '',
@@ -42,8 +43,9 @@ export default function SignupPage() {
       toast.success('Account created successfully!');
       navigate('/workspaces');
     } else {
-      toast.error(error || 'Signup failed');
-      console.error('Signup error:', error);
+      const latestError = useAuthStore.getState().error || 'Signup failed';
+      toast.error(latestError);
+      console.error('Signup error:', latestError);
     }
   };
 

@@ -1,10 +1,16 @@
 import { useState, useEffect } from 'react';
+import { useParams } from 'react-router-dom';
 import apiClient from '../api/apiClient';
 import toast from 'react-hot-toast';
 import { Plus, Trash2 } from 'lucide-react';
 import { useAuthStore } from '../stores/authStore';
+import { useAuth } from '../hooks/useAuth';
 
 export default function SettingsPage() {
+  const { workspaceId } = useParams();
+  const { currentWorkspace } = useAuth();
+  const canRemoveMembers =
+    currentWorkspace?.role === 'owner' || currentWorkspace?.role === 'admin';
   const currentUserId = useAuthStore((state) => state.user?.id);
   const [activeTab, setActiveTab] = useState('payroll');
   const [settings, setSettings] = useState(null);
@@ -15,8 +21,9 @@ export default function SettingsPage() {
   const [inviteRole, setInviteRole] = useState('employee');
   const [isInviting, setIsInviting] = useState(false);
 
-  // Fetch settings and members on mount
+  // Fetch settings and members when workspace changes
   useEffect(() => {
+    let active = true;
     const fetchData = async () => {
       setIsLoading(true);
       try {
@@ -24,29 +31,53 @@ export default function SettingsPage() {
           apiClient.get('/api/payroll-settings'),
           apiClient.get('/api/auth/workspace/members'),
         ]);
-        setSettings(settingsResponse.data.settings);
-        setMembers(membersResponse.data.members);
+        if (active) {
+          setSettings(settingsResponse.data.settings);
+          setMembers(membersResponse.data.members);
+        }
       } catch (error) {
-        console.error('Failed to load settings and workspace members:', error);
-        toast.error('Failed to load settings');
+        if (active) {
+          console.error('Failed to load settings and workspace members:', error);
+          toast.error('Failed to load settings');
+        }
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
     fetchData();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [workspaceId]);
 
   const handleSaveSettings = async () => {
     if (!settings) return;
 
+    const pfPercentage = Number(settings.pf_percentage);
+    const esicPercentage = Number(settings.esic_percentage);
+    const workingDaysPerMonth = Number(settings.working_days_per_month);
+
+    if (!Number.isFinite(pfPercentage) || pfPercentage < 0 || pfPercentage > 100) {
+      toast.error('PF percentage must be between 0 and 100');
+      return;
+    }
+    if (!Number.isFinite(esicPercentage) || esicPercentage < 0 || esicPercentage > 100) {
+      toast.error('ESIC percentage must be between 0 and 100');
+      return;
+    }
+    if (!Number.isFinite(workingDaysPerMonth) || workingDaysPerMonth < 1 || workingDaysPerMonth > 31) {
+      toast.error('Working days per month must be between 1 and 31');
+      return;
+    }
+
     setIsSaving(true);
     try {
       await apiClient.patch('/api/payroll-settings', {
-        pfPercentage: Number(settings.pf_percentage),
-        esicPercentage: Number(settings.esic_percentage),
+        pfPercentage,
+        esicPercentage,
         taxRegime: settings.tax_regime,
-        workingDaysPerMonth: Number(settings.working_days_per_month),
+        workingDaysPerMonth,
       });
       toast.success('Payroll settings updated successfully');
     } catch (error) {
@@ -71,7 +102,7 @@ export default function SettingsPage() {
         email: inviteEmail,
         role: inviteRole,
       });
-      toast.success('Invitation sent successfully');
+      toast.success('Member added to workspace');
       setInviteEmail('');
       setInviteRole('employee');
 
@@ -160,7 +191,7 @@ export default function SettingsPage() {
                 className="input-base"
               />
               <p className="text-xs text-gray-500 mt-1">
-                Default: 12% of base salary, capped at ₹1,800/month, not applicable if salary ≥ ₹21,000
+                Default: 12% of base salary, capped at ₹1,800/month, not applicable if salary ≥ ₹15,000
               </p>
             </div>
 
@@ -352,15 +383,17 @@ export default function SettingsPage() {
                           </span>
                         </td>
                         <td className="px-6 py-4 text-right">
-                          {member.user_id !== currentUserId && (
-                            <button
-                              onClick={() => handleRemoveMember(member.id)}
-                              className="text-red-600 hover:text-red-700 p-1 rounded hover:bg-red-50"
-                              title="Remove member"
-                            >
-                              <Trash2 size={18} />
-                            </button>
-                          )}
+                          {canRemoveMembers &&
+                            member.role !== 'owner' &&
+                            member.user_id !== currentUserId && (
+                              <button
+                                onClick={() => handleRemoveMember(member.id)}
+                                className="text-red-600 hover:text-red-700 p-1 rounded hover:bg-red-50"
+                                title="Remove member"
+                              >
+                                <Trash2 size={18} />
+                              </button>
+                            )}
                         </td>
                       </tr>
                     ))}

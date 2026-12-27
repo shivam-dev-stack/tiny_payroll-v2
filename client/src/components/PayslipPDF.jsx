@@ -8,9 +8,10 @@ export default function PayslipPDF({ item, payroll, companyName = 'Your Company'
 
   const handleDownload = () => {
     const element = contentRef.current;
+    const safeName = String(item.employee_name || 'Employee').replace(/[^a-zA-Z0-9_-]+/g, '_');
     const opt = {
       margin: 10,
-      filename: `Payslip_${item.employee_name}_${payroll.month}_${payroll.year}.pdf`,
+      filename: `Payslip_${safeName}_${payroll.month}_${payroll.year}.pdf`,
       image: { type: 'jpeg', quality: 0.98 },
       html2canvas: { scale: 2 },
       jsPDF: { orientation: 'portrait', unit: 'mm', format: 'a4' },
@@ -20,10 +21,32 @@ export default function PayslipPDF({ item, payroll, companyName = 'Your Company'
 
   const handlePrint = () => {
     const element = contentRef.current;
-    const printWindow = window.open('', '', 'height=600,width=800');
-    printWindow.document.write(element.innerHTML);
-    printWindow.document.close();
-    printWindow.print();
+    if (!element) return;
+
+    const printWindow = window.open('', '_blank', 'height=700,width=850');
+    if (!printWindow) {
+      window.alert('Please allow pop-ups to print payslips.');
+      return;
+    }
+
+    const doc = printWindow.document;
+    doc.head.replaceChildren();
+    doc.body.replaceChildren();
+
+    const title = doc.createElement('title');
+    title.textContent = `Payslip - ${item.employee_name || 'Employee'}`;
+    doc.head.appendChild(title);
+
+    // Copy loaded stylesheets so Tailwind formatting renders in print preview
+    document.querySelectorAll('style, link[rel="stylesheet"]').forEach((node) => {
+      doc.head.appendChild(doc.importNode(node, true));
+    });
+
+    doc.body.appendChild(doc.importNode(element, true));
+    printWindow.focus();
+    setTimeout(() => {
+      printWindow.print();
+    }, 250);
   };
 
   const monthNames = [
@@ -31,7 +54,8 @@ export default function PayslipPDF({ item, payroll, companyName = 'Your Company'
     'July', 'August', 'September', 'October', 'November', 'December',
   ];
 
-  const monthName = monthNames[payroll.month - 1];
+  const monthName = monthNames[payroll.month - 1] || '';
+  const daysInMonth = new Date(payroll.year, payroll.month, 0).getDate();
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
@@ -91,7 +115,9 @@ export default function PayslipPDF({ item, payroll, companyName = 'Your Company'
             </div>
             <div>
               <p className="text-gray-600 text-xs font-semibold uppercase mb-1">Pay Period</p>
-              <p className="text-gray-900 font-medium">01 - 30 {monthName.slice(0, 3)}</p>
+              <p className="text-gray-900 font-medium">
+                01 - {String(daysInMonth).padStart(2, '0')} {monthName.slice(0, 3)}
+              </p>
             </div>
           </div>
 
@@ -231,11 +257,12 @@ export default function PayslipPDF({ item, payroll, companyName = 'Your Company'
 }
 
 /**
- * Convert number to words (rupees)
- * Simple implementation for up to 99 lakh
+ * Convert number to words (Indian numbering system: crore, lakh, thousand)
  */
 function numberToWords(num) {
-  if (num === 0) return 'Zero';
+  const value = Math.trunc(Number(num) || 0);
+  if (value === 0) return 'Zero';
+  if (value < 0) return `Minus ${numberToWords(Math.abs(value))}`;
 
   const ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
   const tens = [
@@ -271,9 +298,25 @@ function numberToWords(num) {
     return ones[Math.floor(n / 100)] + ' Hundred' + (n % 100 !== 0 ? ' ' + convertBelow1000(n % 100) : '');
   }
 
-  if (num < 1000) return convertBelow1000(num);
-  if (num < 100000) {
-    return convertBelow1000(Math.floor(num / 1000)) + ' Thousand' + (num % 1000 !== 0 ? ' ' + convertBelow1000(num % 1000) : '');
+  const parts = [];
+  let remaining = value;
+
+  if (remaining >= 10000000) {
+    const crores = Math.floor(remaining / 10000000);
+    parts.push(`${crores >= 1000 ? numberToWords(crores) : convertBelow1000(crores)} Crore`);
+    remaining %= 10000000;
   }
-  return convertBelow1000(Math.floor(num / 100000)) + ' Lakh' + (num % 100000 !== 0 ? ' ' + convertBelow1000(num % 100000) : '');
+  if (remaining >= 100000) {
+    parts.push(`${convertBelow1000(Math.floor(remaining / 100000))} Lakh`);
+    remaining %= 100000;
+  }
+  if (remaining >= 1000) {
+    parts.push(`${convertBelow1000(Math.floor(remaining / 1000))} Thousand`);
+    remaining %= 1000;
+  }
+  if (remaining > 0) {
+    parts.push(convertBelow1000(remaining));
+  }
+
+  return parts.join(' ');
 }

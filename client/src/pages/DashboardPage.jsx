@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { BarChart3, Users, FileText, DollarSign } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import apiClient from '../api/apiClient';
-import { formatCurrency, formatMonthYear } from '../utils/payrollCalculations';
+import { formatCurrency, formatMonthYear, parseLocalMonthDate } from '../utils/payrollCalculations';
 
 export default function DashboardPage() {
   const navigate = useNavigate();
@@ -17,6 +18,7 @@ export default function DashboardPage() {
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
+    let active = true;
     const fetchStats = async () => {
       setIsLoading(true);
       try {
@@ -40,23 +42,30 @@ export default function DashboardPage() {
           lastPayrollNet = Number(lastPayroll.total_net_salary || 0);
         }
 
-        setStats({
-          totalEmployees: employees.length,
-          totalPayrollRuns: payrolls.length,
-          lastPayrollGross,
-          lastPayrollNet,
-        });
-
-        setRecentPayrolls(payrolls.slice(0, 5));
+        if (active) {
+          setStats({
+            totalEmployees: employees.length,
+            totalPayrollRuns: payrolls.length,
+            lastPayrollGross,
+            lastPayrollNet,
+          });
+          setRecentPayrolls(payrolls.slice(0, 5));
+        }
       } catch (error) {
-        console.error('Failed to load dashboard stats:', error);
+        if (active) {
+          console.error('Failed to load dashboard stats:', error);
+          toast.error('Failed to load dashboard data');
+        }
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     };
 
     fetchStats();
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [workspaceId]);
 
   const statCards = [
     {
@@ -210,7 +219,7 @@ export default function DashboardPage() {
                   return (
                     <tr key={payroll.id} className="border-b border-gray-200 hover:bg-gray-50">
                       <td className="px-6 py-4 text-sm font-medium text-gray-900">
-                        {formatMonthYear(new Date(payroll.payroll_month))}
+                        {formatMonthYear(parseLocalMonthDate(payroll.payroll_month))}
                       </td>
                       <td className="px-6 py-4 text-sm">
                         <span

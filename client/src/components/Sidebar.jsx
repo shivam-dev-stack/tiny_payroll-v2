@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { BarChart3, Users, FileText, Settings } from 'lucide-react';
 
 const navItems = [
@@ -10,8 +10,8 @@ const navItems = [
 
 export default function Sidebar() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { workspaceId } = useParams();
-  const currentPath = window.location.pathname.split('/').pop();
 
   return (
     <aside className="hidden md:flex md:flex-col w-64 bg-gray-900 text-white">
@@ -19,12 +19,15 @@ export default function Sidebar() {
         <nav className="space-y-2">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = currentPath === item.path;
+            const target = `/workspace/${workspaceId}/${item.path}`;
+            const isActive =
+              location.pathname === target ||
+              location.pathname.startsWith(`${target}/`);
 
             return (
               <button
                 key={item.path}
-                onClick={() => navigate(`/workspace/${workspaceId}/${item.path}`)}
+                onClick={() => navigate(target)}
                 className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-sm font-medium transition-colors ${
                   isActive
                     ? 'bg-brand-600 text-white'

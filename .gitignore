@@ -7,5 +7,5 @@ client/.env
 npm-debug.log*
 *.log
 *.sh
-*.md
+
 

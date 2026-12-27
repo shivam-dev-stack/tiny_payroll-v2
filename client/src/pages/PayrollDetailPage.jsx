@@ -4,15 +4,19 @@ import { useState, useEffect } from 'react';
 import apiClient from '../api/apiClient';
 import toast from 'react-hot-toast';
 import { formatCurrency, formatMonthYear } from '../utils/payrollCalculations';
+import { useAuth } from '../hooks/useAuth';
 import PayslipPDF from '../components/PayslipPDF';
 import html2pdf from 'html2pdf.js';
 
 export default function PayrollDetailPage() {
   const navigate = useNavigate();
-  const { payrollId } = useParams();
-  const [loadedPayroll, setLoadedPayroll] = useState({ id: null, data: null });
+  const { workspaceId, payrollId } = useParams();
+  const { currentWorkspace } = useAuth();
+  const companyName = currentWorkspace?.name || 'Company';
+  const [loadedPayroll, setLoadedPayroll] = useState({ key: null, data: null });
+  const requestKey = `${workspaceId}:${payrollId}`;
   const payroll = loadedPayroll.data;
-  const isLoading = loadedPayroll.id !== payrollId;
+  const isLoading = loadedPayroll.key !== requestKey;
   const [isLocking, setIsLocking] = useState(false);
   const [selectedPayslip, setSelectedPayslip] = useState(null);
 
@@ -36,14 +40,16 @@ export default function PayrollDetailPage() {
             pf: item.pf_deduction,
             esic: item.esic_deduction,
             total_deductions: item.total_deduction,
+            bonus: Number(item.festival_bonus || 0) + Number(item.other_bonus || 0),
+            deduction: Number(item.other_deductions || 0),
           })),
         };
-        if (active) setLoadedPayroll({ id: payrollId, data: normalizedPayroll });
+        if (active) setLoadedPayroll({ key: requestKey, data: normalizedPayroll });
       } catch (error) {
         if (active) {
           console.error('Failed to load payroll:', error);
           toast.error('Failed to load payroll');
-          navigate(-1);
+          navigate(`/workspace/${workspaceId}/payroll`);
         }
       }
     };
@@ -52,7 +58,7 @@ export default function PayrollDetailPage() {
     return () => {
       active = false;
     };
-  }, [payrollId, navigate]);
+  }, [payrollId, workspaceId, requestKey, navigate]);
 
   const handleFinalize = async () => {
     if (!window.confirm('Are you sure you want to finalize this payroll? This cannot be undone.')) {
@@ -67,7 +73,7 @@ export default function PayrollDetailPage() {
       const { payrollRun, items } = response.data;
       const [year, month] = payrollRun.payroll_month.slice(0, 10).split('-').map(Number);
       setLoadedPayroll({
-        id: payrollId,
+        key: requestKey,
         data: {
           ...payrollRun,
           year,
@@ -78,12 +84,14 @@ export default function PayrollDetailPage() {
             pf: item.pf_deduction,
             esic: item.esic_deduction,
             total_deductions: item.total_deduction,
+            bonus: Number(item.festival_bonus || 0) + Number(item.other_bonus || 0),
+            deduction: Number(item.other_deductions || 0),
           })),
         },
       });
     } catch (error) {
       console.error('Failed to finalize payroll:', error);
-      toast.error('Failed to finalize payroll');
+      toast.error(error.response?.data?.message || 'Failed to finalize payroll');
     } finally {
       setIsLocking(false);
     }
@@ -109,7 +117,7 @@ export default function PayrollDetailPage() {
     for (const [index, item] of payroll.items.entries()) {
       const page = document.createElement('section');
       page.style.cssText = `padding: 20px; ${index < payroll.items.length - 1 ? 'break-after: page; page-break-after: always;' : ''}`;
-      addText(page, 'h1', 'Your Company', 'font-size: 24px; margin: 0 0 8px;');
+      addText(page, 'h1', companyName, 'font-size: 24px; margin: 0 0 8px;');
       addText(page, 'p', `Payslip - ${formatMonthYear(monthDate)}`, 'font-size: 16px; margin: 0 0 24px;');
       addText(page, 'h2', item.employee_name || 'Employee', 'font-size: 20px; margin: 0 0 8px;');
       addText(page, 'p', `Employee ID: ${item.employee_id}`, 'color: #4b5563; margin: 0 0 20px;');
@@ -195,9 +203,9 @@ export default function PayrollDetailPage() {
   const totalDeductions = payroll.items?.reduce((sum, item) => sum + Number(item.total_deductions), 0) || 0;
   const totalNet = payroll.items?.reduce((sum, item) => sum + Number(item.net_salary), 0) || 0;
 
-  const isDraft = payroll.status === 'draft';
-  const isFinalized = payroll.status === 'finalized';
-  const isLocked = payroll.status === 'locked';
+  const isDraft = payroll.status === 'draft' && !payroll.locked;
+  const isFinalized = payroll.status === 'finalized' && !payroll.locked;
+  const isLocked = Boolean(payroll.locked);
 
   return (
     <div>
@@ -298,7 +306,7 @@ export default function PayrollDetailPage() {
                 <th className="px-6 py-3 text-right font-semibold text-gray-900">ESIC</th>
                 <th className="px-6 py-3 text-right font-semibold text-gray-900">Tax</th>
                 <th className="px-6 py-3 text-right font-semibold text-gray-900">Net</th>
-                {isDraft && <th className="px-6 py-3 text-center font-semibold text-gray-900">Actions</th>}
+                <th className="px-6 py-3 text-center font-semibold text-gray-900">Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -332,7 +340,7 @@ export default function PayrollDetailPage() {
                 <td className="px-6 py-3 text-right">{formatCurrency(totalESIC)}</td>
                 <td className="px-6 py-3 text-right">{formatCurrency(totalTax)}</td>
                 <td className="px-6 py-3 text-right">{formatCurrency(totalNet)}</td>
-                {isDraft && <td className="px-6 py-3"></td>}
+                <td className="px-6 py-3"></td>
               </tr>
             </tfoot>
           </table>
@@ -367,7 +375,7 @@ export default function PayrollDetailPage() {
         <PayslipPDF
           item={selectedPayslip}
           payroll={payroll}
-          companyName="Your Company"
+          companyName={companyName}
           onClose={() => setSelectedPayslip(null)}
         />
       )}

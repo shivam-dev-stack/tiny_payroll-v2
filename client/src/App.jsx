@@ -68,8 +68,9 @@ function App() {
             <Route path="settings" element={<SettingsPage />} />
           </Route>
 
-          {/* Default redirect */}
+          {/* Default & catch-all redirects */}
           <Route path="/" element={<Navigate to="/workspaces" replace />} />
+          <Route path="*" element={<Navigate to="/workspaces" replace />} />
         </Routes> : (
           <div className="min-h-screen flex items-center justify-center text-gray-600">
             Loading...

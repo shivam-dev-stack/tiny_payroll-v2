@@ -29,31 +29,62 @@ const pool = new Pool({
   port: Number(process.env.DB_PORT) || 5432,
 });
 
-// Helper: Set RLS context for workspace isolation
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isValidUuid(value) {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
+// Helper: Set transaction-local RLS context for workspace isolation
 export const setWorkspaceContext = async (client, workspaceId) => {
-  if (!workspaceId) {
-    throw new Error("workspaceId is required for RLS context");
+  if (!isValidUuid(workspaceId)) {
+    throw new Error("A valid workspaceId UUID is required for RLS context");
   }
-  await client.query(`SET LOCAL app.workspace_id TO '${workspaceId}'`);
+  await client.query("SELECT set_config('app.workspace_id', $1, true)", [
+    workspaceId,
+  ]);
 };
 
-// Helper: Execute query with RLS context
+// Helper: Execute a callback inside a transaction with RLS context
+export const withWorkspaceTransaction = async (workspaceId, fn) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await setWorkspaceContext(client, workspaceId);
+    const result = await fn(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+};
+
+// Helper: Execute query with transaction-local RLS context
 export const queryWithContext = async (
   text,
   params,
   workspaceId,
   client = null
 ) => {
-  const connection = client || pool;
-  if (workspaceId) {
-    await connection.query(
-      `SET LOCAL app.workspace_id TO '${workspaceId}'`
-    );
+  if (client) {
+    if (workspaceId) {
+      await setWorkspaceContext(client, workspaceId);
+    }
+    return client.query(text, params);
   }
-  return connection.query(text, params);
+  if (!workspaceId) {
+    return pool.query(text, params);
+  }
+  return withWorkspaceTransaction(workspaceId, (txClient) =>
+    txClient.query(text, params)
+  );
 };
 
-// Standard query (backward compat, use queryWithContext for multi-tenant)
+// Standard query (for non-tenant tables)
 export const query = (text, params) => pool.query(text, params);
 
 export default pool;

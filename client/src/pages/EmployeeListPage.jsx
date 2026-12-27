@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import { Plus, Edit2, Trash2 } from 'lucide-react';
 import apiClient from '../api/apiClient';
 import toast from 'react-hot-toast';
@@ -13,23 +14,24 @@ async function requestEmployees() {
 }
 
 export default function EmployeeListPage() {
-  const [employees, setEmployees] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const { workspaceId } = useParams();
+  const [loaded, setLoaded] = useState({ workspaceId: null, employees: [] });
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
 
+  const employees = loaded.employees;
+  const isLoading = loaded.workspaceId !== workspaceId;
+
   const fetchEmployees = useCallback(async () => {
-    setIsLoading(true);
     try {
-      setEmployees(await requestEmployees());
+      const result = await requestEmployees();
+      setLoaded({ workspaceId, employees: result });
     } catch (error) {
       console.error('Failed to load employees:', error);
       toast.error('Failed to load employees');
-    } finally {
-      setIsLoading(false);
     }
-  }, []);
+  }, [workspaceId]);
 
   useEffect(() => {
     let active = true;
@@ -37,16 +39,13 @@ export default function EmployeeListPage() {
       try {
         const result = await requestEmployees();
         if (active) {
-          setEmployees(result);
+          setLoaded({ workspaceId, employees: result });
         }
       } catch (error) {
         if (active) {
           console.error('Failed to load employees:', error);
           toast.error('Failed to load employees');
-        }
-      } finally {
-        if (active) {
-          setIsLoading(false);
+          setLoaded({ workspaceId, employees: [] });
         }
       }
     };
@@ -55,7 +54,7 @@ export default function EmployeeListPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [workspaceId]);
 
   const handleDelete = async (id) => {
     if (!window.confirm('Are you sure you want to delete this employee?')) {
@@ -64,9 +63,10 @@ export default function EmployeeListPage() {
 
     try {
       await apiClient.delete(`/api/employees/${id}`);
-      setEmployees((currentEmployees) =>
-        currentEmployees.filter((employee) => employee.id !== id)
-      );
+      setLoaded((current) => ({
+        ...current,
+        employees: current.employees.filter((employee) => employee.id !== id),
+      }));
       toast.success('Employee deleted successfully');
     } catch (error) {
       console.error('Failed to delete employee:', error);
@@ -74,16 +74,16 @@ export default function EmployeeListPage() {
     }
   };
 
-  const handleFormSuccess = () => {
+  const handleFormSuccess = useCallback(() => {
     setShowForm(false);
     setEditingId(null);
     fetchEmployees();
-  };
+  }, [fetchEmployees]);
 
-  const handleFormCancel = () => {
+  const handleFormCancel = useCallback(() => {
     setShowForm(false);
     setEditingId(null);
-  };
+  }, []);
 
   const filteredEmployees = employees.filter(
     (emp) =>
@@ -190,7 +190,12 @@ export default function EmployeeListPage() {
               {filteredEmployees.map((employee) => (
                 <tr key={employee.id} className="border-b border-gray-200 hover:bg-gray-50">
                   <td className="px-6 py-4 text-sm text-gray-900 font-medium">
-                    {employee.full_name}
+                    <Link
+                      to={`/workspace/${workspaceId}/employees/${employee.id}`}
+                      className="text-brand-600 hover:underline"
+                    >
+                      {employee.full_name}
+                    </Link>
                   </td>
                   <td className="px-6 py-4 text-sm text-gray-600">{employee.email || '—'}</td>
                   <td className="px-6 py-4 text-sm text-gray-600">{employee.designation || '—'}</td>

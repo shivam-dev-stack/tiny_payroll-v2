@@ -52,18 +52,23 @@ export const useAuthStore = create((set) => ({
       });
       
       const data = await readResponse(response, 'Login failed');
+      const firstWorkspaceId = data.workspaces[0]?.id || null;
       set({
         user: data.user,
         workspaces: data.workspaces,
         token: data.token,
-        currentWorkspaceId: data.workspaces[0]?.id || null,
+        currentWorkspaceId: firstWorkspaceId,
         isLoading: false,
       });
 
       localStorage.setItem('token', data.token);
       localStorage.setItem('user', JSON.stringify(data.user));
       localStorage.setItem('workspaces', JSON.stringify(data.workspaces));
-      localStorage.setItem('currentWorkspaceId', data.workspaces[0]?.id);
+      if (firstWorkspaceId) {
+        localStorage.setItem('currentWorkspaceId', firstWorkspaceId);
+      } else {
+        localStorage.removeItem('currentWorkspaceId');
+      }
 
       return true;
     } catch (err) {
@@ -121,6 +126,8 @@ export const useAuthStore = create((set) => ({
       workspaces: [],
       currentWorkspaceId: null,
       token: null,
+      isLoading: false,
+      error: null,
     });
     localStorage.removeItem('token');
     localStorage.removeItem('user');
@@ -131,15 +138,25 @@ export const useAuthStore = create((set) => ({
   // Restore from localStorage
   restoreFromStorage: () => {
     const token = localStorage.getItem('token');
-    const user = localStorage.getItem('user');
-    const workspaces = localStorage.getItem('workspaces');
-    const currentWorkspaceId = localStorage.getItem('currentWorkspaceId');
+    const rawUser = localStorage.getItem('user');
+    const rawWorkspaces = localStorage.getItem('workspaces');
+    const rawWorkspaceId = localStorage.getItem('currentWorkspaceId');
 
-    if (token && user && workspaces) {
+    if (token && rawUser && rawWorkspaces) {
+      const user = JSON.parse(rawUser);
+      const workspaces = JSON.parse(rawWorkspaces);
+      const validIds = Array.isArray(workspaces)
+        ? new Set(workspaces.map((w) => w.id))
+        : new Set();
+      const currentWorkspaceId =
+        rawWorkspaceId && rawWorkspaceId !== 'undefined' && validIds.has(rawWorkspaceId)
+          ? rawWorkspaceId
+          : workspaces[0]?.id || null;
+
       set({
         token,
-        user: JSON.parse(user),
-        workspaces: JSON.parse(workspaces),
+        user,
+        workspaces: Array.isArray(workspaces) ? workspaces : [],
         currentWorkspaceId,
       });
       return true;

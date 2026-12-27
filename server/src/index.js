@@ -10,6 +10,11 @@ import { runMigrations } from "./db/migrate.js";
 
 dotenv.config();  // Load environment variables from .env file
 
+if (!process.env.JWT_SECRET) {
+  console.error("❌ JWT_SECRET is missing or empty. Set JWT_SECRET in server/src/.env or the process environment.");
+  process.exit(1);
+}
+
 const app = express();
 const port = process.env.PORT || 5000;
 
@@ -53,12 +58,16 @@ app.use((error, _req, res, _next) => {
   res.status(status).json({ message: status === 500 ? "Server error" : error.message });
 });
 
-// Startup with migrations
+// Startup with optional migrations
 async function start() {
   try {
-    console.log("Running database migrations...");
-    await runMigrations();
-    console.log("✓ Migrations complete");
+    if (process.env.ENABLE_MIGRATIONS_ON_STARTUP !== "false") {
+      console.log("Running database migrations...");
+      await runMigrations();
+      console.log("✓ Migrations complete");
+    } else {
+      console.log("Skipping startup migrations (ENABLE_MIGRATIONS_ON_STARTUP=false)");
+    }
 
     app.listen(port, () => {
       console.log(`✓ Payroll API running on http://localhost:${port}`);

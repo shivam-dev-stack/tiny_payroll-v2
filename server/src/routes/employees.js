@@ -1,34 +1,38 @@
 import { Router } from "express";
 import { z } from "zod";
-import pool from "../db/pool.js";
+import { isValidUuid, queryWithContext, withWorkspaceTransaction } from "../db/pool.js";
+import { requireRole } from "../middleware/auth.js";
 
 const router = Router();
 
+const emptyToUndefined = (val) => (val === "" ? undefined : val);
+
 const employeeSchema = z.object({
-  fullName: z.string().min(2),
-  email: z.string().email().optional(),
-  designation: z.string().optional(),
+  fullName: z.string().trim().min(2),
+  email: z.preprocess(emptyToUndefined, z.string().email().optional()),
+  designation: z.preprocess(emptyToUndefined, z.string().trim().optional()),
   baseSalary: z.coerce.number().min(0),
   overtimeRate: z.coerce.number().min(0),
-  pan: z.string().optional(),
-  uan: z.string().optional(),
-  esicId: z.string().optional(),
-  bankAccount: z.string().optional(),
-  ifsc: z.string().optional(),
-  dob: z.string().date().optional(),
-  joiningDate: z.string().date().optional(),
+  pan: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  uan: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  esicId: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  bankAccount: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  ifsc: z.preprocess(emptyToUndefined, z.string().trim().optional()),
+  dob: z.preprocess(emptyToUndefined, z.string().date().optional()),
+  joiningDate: z.preprocess(emptyToUndefined, z.string().date().optional()),
 });
 
 // GET /api/employees — List all employees
 router.get("/", async (req, res, next) => {
   try {
-    const result = await pool.query(
+    const result = await queryWithContext(
       `SELECT id, workspace_id, full_name, email, designation, base_salary, 
               overtime_rate, pan, uan, esic_id, active, created_at
        FROM employees
        WHERE workspace_id = $1 AND active = TRUE
        ORDER BY created_at DESC`,
-      [req.workspace.id]
+      [req.workspace.id],
+      req.workspace.id
     );
     res.json({ employees: result.rows });
   } catch (error) {
@@ -38,10 +42,10 @@ router.get("/", async (req, res, next) => {
 });
 
 // POST /api/employees — Create new employee
-router.post("/", async (req, res, next) => {
+router.post("/", requireRole("owner", "admin", "hr"), async (req, res, next) => {
   try {
     const input = employeeSchema.parse(req.body);
-    const result = await pool.query(
+    const result = await queryWithContext(
       `INSERT INTO employees 
        (workspace_id, full_name, email, designation, base_salary, overtime_rate,
         pan, uan, esic_id, bank_account, ifsc, dob, joining_date)
@@ -62,7 +66,8 @@ router.post("/", async (req, res, next) => {
         input.ifsc || null,
         input.dob || null,
         input.joiningDate || null,
-      ]
+      ],
+      req.workspace.id
     );
     res.status(201).json({ employee: result.rows[0] });
   } catch (error) {
@@ -79,34 +84,46 @@ router.post("/", async (req, res, next) => {
 // GET /api/employees/:id — Get employee detail + leave balance
 router.get("/:id", async (req, res, next) => {
   try {
-    const empResult = await pool.query(
-      `SELECT id, workspace_id, full_name, email, designation, base_salary,
-              overtime_rate, pan, uan, esic_id, bank_account, ifsc, dob,
-              joining_date, active, created_at
-       FROM employees WHERE id = $1 AND workspace_id = $2`,
-      [req.params.id, req.workspace.id]
-    );
+    if (!isValidUuid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid employee ID" });
+    }
 
-    if (empResult.rows.length === 0) {
+    const data = await withWorkspaceTransaction(req.workspace.id, async (client) => {
+      const empResult = await client.query(
+        `SELECT id, workspace_id, full_name, email, designation, base_salary,
+                overtime_rate, pan, uan, esic_id, bank_account, ifsc, dob,
+                joining_date, active, created_at
+         FROM employees WHERE id = $1 AND workspace_id = $2`,
+        [req.params.id, req.workspace.id]
+      );
+
+      if (empResult.rows.length === 0) {
+        return null;
+      }
+
+      // Get leave balance
+      const balanceResult = await client.query(
+        `SELECT lt.id, lt.name, lt.max_days_per_year,
+                COALESCE(lt.max_days_per_year - 
+                 (SELECT COALESCE(SUM(days_requested), 0) 
+                  FROM leave_requests 
+                  WHERE employee_id = $1 AND leave_type_id = lt.id AND status = 'approved'), 0) as available_days
+         FROM leave_types lt
+         WHERE lt.workspace_id = $2 AND lt.active = TRUE`,
+        [req.params.id, req.workspace.id]
+      );
+
+      return {
+        employee: empResult.rows[0],
+        leaveBalance: balanceResult.rows,
+      };
+    });
+
+    if (!data) {
       return res.status(404).json({ message: "Employee not found" });
     }
 
-    // Get leave balance
-    const balanceResult = await pool.query(
-      `SELECT lt.id, lt.name, lt.max_days_per_year,
-              COALESCE(lt.max_days_per_year - 
-               (SELECT COALESCE(SUM(days_requested), 0) 
-                FROM leave_requests 
-                WHERE employee_id = $1 AND leave_type_id = lt.id AND status = 'approved'), 0) as available_days
-       FROM leave_types lt
-       WHERE lt.workspace_id = $2 AND lt.active = TRUE`,
-      [req.params.id, req.workspace.id]
-    );
-
-    res.json({
-      employee: empResult.rows[0],
-      leaveBalance: balanceResult.rows,
-    });
+    res.json(data);
   } catch (error) {
     console.error("Get employee detail error:", error);
     next(error);
@@ -114,8 +131,12 @@ router.get("/:id", async (req, res, next) => {
 });
 
 // PATCH /api/employees/:id — Update employee
-router.patch("/:id", async (req, res, next) => {
+router.patch("/:id", requireRole("owner", "admin", "hr"), async (req, res, next) => {
   try {
+    if (!isValidUuid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid employee ID" });
+    }
+
     const input = employeeSchema.partial().parse(req.body);
 
     const updates = [];
@@ -181,7 +202,7 @@ router.patch("/:id", async (req, res, next) => {
       RETURNING id, workspace_id, full_name, email, designation, base_salary,
                 overtime_rate, pan, uan, esic_id, active, created_at`;
 
-    const result = await pool.query(query, values);
+    const result = await queryWithContext(query, values, req.workspace.id);
 
     if (result.rows.length === 0) {
       return res.status(404).json({ message: "Employee not found" });
@@ -200,11 +221,16 @@ router.patch("/:id", async (req, res, next) => {
 });
 
 // DELETE /api/employees/:id — Soft delete employee
-router.delete("/:id", async (req, res, next) => {
+router.delete("/:id", requireRole("owner", "admin", "hr"), async (req, res, next) => {
   try {
-    const result = await pool.query(
+    if (!isValidUuid(req.params.id)) {
+      return res.status(400).json({ message: "Invalid employee ID" });
+    }
+
+    const result = await queryWithContext(
       `UPDATE employees SET active = FALSE WHERE id = $1 AND workspace_id = $2`,
-      [req.params.id, req.workspace.id]
+      [req.params.id, req.workspace.id],
+      req.workspace.id
     );
 
     if (result.rowCount === 0) {

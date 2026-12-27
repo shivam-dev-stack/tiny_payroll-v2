@@ -3,13 +3,14 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useState, useEffect } from 'react';
 import apiClient from '../api/apiClient';
 import toast from 'react-hot-toast';
-import { formatCurrency, formatMonthYear } from '../utils/payrollCalculations';
+import { formatCurrency, formatMonthYear, parseLocalMonthDate } from '../utils/payrollCalculations';
 
 export default function PayrollListPage() {
   const navigate = useNavigate();
   const { workspaceId } = useParams();
-  const [payrolls, setPayrolls] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loaded, setLoaded] = useState({ workspaceId: null, payrolls: [] });
+  const payrolls = loaded.payrolls;
+  const isLoading = loaded.workspaceId !== workspaceId;
 
   useEffect(() => {
     let active = true;
@@ -18,20 +19,20 @@ export default function PayrollListPage() {
         if (!Array.isArray(response.data.payrollRuns)) {
           throw new Error('Unexpected payroll runs response from API');
         }
-        if (active) setPayrolls(response.data.payrollRuns);
+        if (active) setLoaded({ workspaceId, payrolls: response.data.payrollRuns });
       })
       .catch((error) => {
         console.error('Failed to load payroll runs:', error);
-        if (active) toast.error('Failed to load payroll runs');
-      })
-      .finally(() => {
-        if (active) setIsLoading(false);
+        if (active) {
+          toast.error('Failed to load payroll runs');
+          setLoaded({ workspaceId, payrolls: [] });
+        }
       });
 
     return () => {
       active = false;
     };
-  }, []);
+  }, [workspaceId]);
 
   const getStatusBadge = (status) => {
     const styles = {
@@ -99,15 +100,15 @@ export default function PayrollListPage() {
                 return (
                   <tr key={payroll.id} className="border-b border-gray-200 hover:bg-gray-50">
                     <td className="px-6 py-4 text-sm font-medium text-gray-900">
-                      {formatMonthYear(new Date(payroll.payroll_month))}
+                      {formatMonthYear(parseLocalMonthDate(payroll.payroll_month))}
                     </td>
                     <td className="px-6 py-4 text-sm">
-                      <span className={`px-3 py-1 rounded-full text-xs font-medium ${getStatusBadge(payroll.status)}`}>
-                        {payroll.status === 'draft' && 'Draft'}
-                        {payroll.status === 'finalized' && 'Finalized'}
-                        {payroll.status === 'locked' && (
-                          <span className="flex items-center gap-1">
-                            <Lock size={12} /> Locked
+                      <span className={`px-3 py-1 rounded-full text-xs font-medium ${getStatusBadge(payroll.locked ? 'locked' : payroll.status)}`}>
+                        {payroll.status === 'draft' && !payroll.locked && 'Draft'}
+                        {payroll.status === 'finalized' && !payroll.locked && 'Finalized'}
+                        {payroll.locked && (
+                          <span className="inline-flex items-center gap-1">
+                            <Lock size={12} /> Finalized
                           </span>
                         )}
                       </span>

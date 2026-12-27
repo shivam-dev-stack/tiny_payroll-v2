@@ -53,17 +53,28 @@ export async function runMigrations() {
       const sql = fs.readFileSync(filePath, "utf8");
 
       console.log(`Running migration: ${file}`);
-      await pool.query(sql);
-      await pool.query("INSERT INTO schema_migrations (name) VALUES ($1)", [
-        file,
-      ]);
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(sql);
+        await client.query(
+          "INSERT INTO schema_migrations (name) VALUES ($1)",
+          [file]
+        );
+        await client.query("COMMIT");
+      } catch (migrationError) {
+        await client.query("ROLLBACK");
+        throw migrationError;
+      } finally {
+        client.release();
+      }
       console.log(`✓ Migration applied: ${file}`);
     }
 
     console.log(`✓ All ${pending.length} migration(s) applied successfully`);
   } catch (error) {
     console.error("Migration failed:", error.message);
-    process.exit(1);
+    throw error;
   }
 }
 

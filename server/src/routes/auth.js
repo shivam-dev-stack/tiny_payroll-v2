@@ -2,7 +2,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { Router } from "express";
 import { z } from "zod";
-import pool from "../db/pool.js";
+import pool, { isValidUuid, setWorkspaceContext } from "../db/pool.js";
 import { requireAuth, requireWorkspace, requireRole } from "../middleware/auth.js";
 
 const router = Router();
@@ -24,6 +24,15 @@ const inviteMemberSchema = z.object({
   email: z.string().email(),
   role: z.enum(["admin", "hr", "manager", "employee"]),
 });
+
+const updateWorkspaceSchema = z
+  .object({
+    name: z.string().trim().min(2).optional(),
+    businessName: z.string().trim().min(2).optional(),
+  })
+  .refine((data) => data.name !== undefined || data.businessName !== undefined, {
+    message: "At least one field (name or businessName) is required",
+  });
 
 function createToken(user, workspaceId = null) {
   const payload = {
@@ -60,7 +69,7 @@ router.post("/signup", async (req, res, next) => {
     const wsResult = await client.query(
       `INSERT INTO workspaces (owner_id, name, business_name)
        VALUES ($1, $2, $3)
-       RETURNING id, name`,
+       RETURNING id, name, created_at`,
       [userId, input.workspaceName, input.workspaceName]
     );
     const workspaceId = wsResult.rows[0].id;
@@ -72,7 +81,8 @@ router.post("/signup", async (req, res, next) => {
       [workspaceId, userId]
     );
 
-    // Create default payroll settings
+    // Create default payroll settings (with RLS context for transaction)
+    await setWorkspaceContext(client, workspaceId);
     await client.query(
       `INSERT INTO payroll_settings (workspace_id)
        VALUES ($1)`,
@@ -88,7 +98,12 @@ router.post("/signup", async (req, res, next) => {
         email: user.email,
         fullName: user.full_name,
       },
-      workspace: wsResult.rows[0],
+      workspace: {
+        id: wsResult.rows[0].id,
+        name: wsResult.rows[0].name,
+        role: "owner",
+        created_at: wsResult.rows[0].created_at,
+      },
       token: createToken(user, workspaceId),
     });
   } catch (error) {
@@ -123,7 +138,7 @@ router.post("/login", async (req, res, next) => {
 
     // Get user's workspaces
     const wsResult = await pool.query(
-      `SELECT w.id, w.name, wm.role
+      `SELECT w.id, w.name, w.created_at, wm.role
        FROM workspaces w
        JOIN workspace_members wm ON w.id = wm.workspace_id
        WHERE wm.user_id = $1
@@ -161,7 +176,7 @@ router.get("/me", requireAuth, async (req, res, next) => {
 
     // Get user's workspaces
     const wsResult = await pool.query(
-      `SELECT w.id, w.name, wm.role
+      `SELECT w.id, w.name, w.created_at, wm.role
        FROM workspaces w
        JOIN workspace_members wm ON w.id = wm.workspace_id
        WHERE wm.user_id = $1
@@ -216,7 +231,7 @@ router.patch(
   requireRole("owner", "admin"),
   async (req, res, next) => {
     try {
-      const { name, businessName } = req.body;
+      const input = updateWorkspaceSchema.parse(req.body);
 
       const result = await pool.query(
         `UPDATE workspaces
@@ -224,7 +239,7 @@ router.patch(
              business_name = COALESCE($2, business_name)
          WHERE id = $3
          RETURNING id, name, business_name`,
-        [name, businessName, req.workspace.id]
+        [input.name ?? null, input.businessName ?? null, req.workspace.id]
       );
 
       res.json({ workspace: result.rows[0] });
@@ -320,13 +335,17 @@ router.delete(
   requireRole("owner", "admin"),
   async (req, res, next) => {
     try {
-      // Prevent removing the owner
+      if (!isValidUuid(req.params.memberId)) {
+        return res.status(400).json({ message: "Invalid member ID" });
+      }
+
+      // Prevent removing the owner and enforce workspace scoping
       const memberResult = await pool.query(
         `SELECT wm.user_id, w.owner_id
          FROM workspace_members wm
          JOIN workspaces w ON wm.workspace_id = w.id
-         WHERE wm.id = $1`,
-        [req.params.memberId]
+         WHERE wm.id = $1 AND wm.workspace_id = $2`,
+        [req.params.memberId, req.workspace.id]
       );
 
       if (memberResult.rows.length === 0) {
@@ -342,8 +361,8 @@ router.delete(
       }
 
       await pool.query(
-        `DELETE FROM workspace_members WHERE id = $1`,
-        [req.params.memberId]
+        `DELETE FROM workspace_members WHERE id = $1 AND workspace_id = $2`,
+        [req.params.memberId, req.workspace.id]
       );
 
       res.status(204).send();

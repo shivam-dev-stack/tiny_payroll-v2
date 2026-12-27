@@ -1,29 +1,33 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useForm, Controller } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import apiClient from '../api/apiClient';
 import toast from 'react-hot-toast';
 
-// Validation schema
+// Validation schema (matches backend optional fields)
 const employeeSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  email: z.string().email('Invalid email'),
-  designation: z.string().min(1, 'Designation is required'),
-  baseSalary: z.coerce.number().min(0, 'Base salary must be positive'),
-  overtimeRate: z.coerce.number().min(0, 'Overtime rate must be positive'),
-  pan: z.string().optional(),
-  uan: z.string().optional(),
-  esicId: z.string().optional(),
-  bankAccount: z.string().optional(),
-  ifsc: z.string().optional(),
+  name: z.string().trim().min(2, 'Name must be at least 2 characters'),
+  email: z.string().trim().email('Invalid email').or(z.literal('')).optional(),
+  designation: z.string().trim().optional(),
+  baseSalary: z.coerce.number().min(0, 'Base salary cannot be negative'),
+  overtimeRate: z.coerce.number().min(0, 'Overtime rate cannot be negative'),
+  pan: z.string().trim().optional(),
+  uan: z.string().trim().optional(),
+  esicId: z.string().trim().optional(),
+  bankAccount: z.string().trim().optional(),
+  ifsc: z.string().trim().optional(),
   dob: z.string().optional(),
-  joiningDate: z.string().min(1, 'Joining date is required'),
+  joiningDate: z.string().optional(),
 });
 
 export default function EmployeeForm({ employeeId = null, onSuccess, onCancel }) {
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingEmployee, setIsLoadingEmployee] = useState(!!employeeId);
+  const onCancelRef = useRef(onCancel);
+  useEffect(() => {
+    onCancelRef.current = onCancel;
+  }, [onCancel]);
   const {
     control,
     handleSubmit,
@@ -47,47 +51,53 @@ export default function EmployeeForm({ employeeId = null, onSuccess, onCancel })
     },
   });
 
-  // Fetch employee if editing
+  // Fetch employee if editing (using ref for onCancel to avoid infinite refetch loops)
   useEffect(() => {
-    if (employeeId) {
-      const fetchEmployee = async () => {
-        try {
-          const response = await apiClient.get(`/api/employees/${employeeId}`);
-          const employee = response.data.employee;
-          reset({
-            name: employee.full_name,
-            email: employee.email || '',
-            designation: employee.designation || '',
-            baseSalary: employee.base_salary,
-            overtimeRate: employee.overtime_rate,
-            pan: employee.pan || '',
-            uan: employee.uan || '',
-            esicId: employee.esic_id || '',
-            bankAccount: employee.bank_account || '',
-            ifsc: employee.ifsc || '',
-            dob: employee.dob ? employee.dob.split('T')[0] : '',
-            joiningDate: employee.joining_date ? employee.joining_date.split('T')[0] : '',
-          });
-        } catch (error) {
-          console.error('Failed to load employee for editing:', error);
-          toast.error('Failed to load employee');
-          onCancel();
-        } finally {
-          setIsLoadingEmployee(false);
-        }
-      };
+    if (!employeeId) return;
+    let active = true;
+    const fetchEmployee = async () => {
+      setIsLoadingEmployee(true);
+      try {
+        const response = await apiClient.get(`/api/employees/${employeeId}`);
+        if (!active) return;
+        const employee = response.data.employee;
+        reset({
+          name: employee.full_name,
+          email: employee.email || '',
+          designation: employee.designation || '',
+          baseSalary: employee.base_salary,
+          overtimeRate: employee.overtime_rate,
+          pan: employee.pan || '',
+          uan: employee.uan || '',
+          esicId: employee.esic_id || '',
+          bankAccount: employee.bank_account || '',
+          ifsc: employee.ifsc || '',
+          dob: employee.dob ? employee.dob.split('T')[0] : '',
+          joiningDate: employee.joining_date ? employee.joining_date.split('T')[0] : '',
+        });
+      } catch (error) {
+        if (!active) return;
+        console.error('Failed to load employee for editing:', error);
+        toast.error('Failed to load employee');
+        onCancelRef.current?.();
+      } finally {
+        if (active) setIsLoadingEmployee(false);
+      }
+    };
 
-      fetchEmployee();
-    }
-  }, [employeeId, reset, onCancel]);
+    fetchEmployee();
+    return () => {
+      active = false;
+    };
+  }, [employeeId, reset]);
 
   const onSubmit = async (data) => {
     setIsLoading(true);
     try {
       const payload = {
         fullName: data.name,
-        email: data.email,
-        designation: data.designation,
+        email: data.email || undefined,
+        designation: data.designation || undefined,
         baseSalary: data.baseSalary,
         overtimeRate: data.overtimeRate,
         pan: data.pan || undefined,
@@ -96,7 +106,7 @@ export default function EmployeeForm({ employeeId = null, onSuccess, onCancel })
         bankAccount: data.bankAccount || undefined,
         ifsc: data.ifsc || undefined,
         dob: data.dob || undefined,
-        joiningDate: data.joiningDate,
+        joiningDate: data.joiningDate || undefined,
       };
 
       if (employeeId) {

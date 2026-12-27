@@ -1,43 +1,78 @@
-import { useParams } from 'react-router-dom';
+import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import apiClient from '../api/apiClient';
 import toast from 'react-hot-toast';
 import { formatCurrency } from '../utils/payrollCalculations';
+import EmployeeForm from '../components/EmployeeForm';
 
 export default function EmployeeDetailPage() {
   const navigate = useNavigate();
-  const { employeeId } = useParams();
-  const [loadedEmployee, setLoadedEmployee] = useState({
-    id: null,
+  const { workspaceId, employeeId } = useParams();
+  const [loaded, setLoaded] = useState({
+    key: null,
     employee: null,
+    leaveBalance: [],
   });
-  const isLoading = loadedEmployee.id !== employeeId;
-  const employee = loadedEmployee.employee;
+  const [showEditForm, setShowEditForm] = useState(false);
+
+  const requestKey = `${workspaceId}:${employeeId}`;
+  const isLoading = loaded.key !== requestKey;
+  const employee = loaded.employee;
+  const leaveBalance = loaded.leaveBalance;
+
+  const fetchEmployee = useCallback(async () => {
+    const response = await apiClient.get(`/api/employees/${employeeId}`);
+    setLoaded({
+      key: requestKey,
+      employee: response.data.employee,
+      leaveBalance: Array.isArray(response.data.leaveBalance)
+        ? response.data.leaveBalance
+        : [],
+    });
+  }, [employeeId, requestKey]);
 
   useEffect(() => {
     let active = true;
-    const fetchEmployee = async () => {
+    const loadEmployee = async () => {
       try {
         const response = await apiClient.get(`/api/employees/${employeeId}`);
         if (active) {
-          setLoadedEmployee({ id: employeeId, employee: response.data.employee });
+          setLoaded({
+            key: requestKey,
+            employee: response.data.employee,
+            leaveBalance: Array.isArray(response.data.leaveBalance)
+              ? response.data.leaveBalance
+              : [],
+          });
         }
       } catch (error) {
         if (active) {
           console.error('Failed to load employee:', error);
           toast.error('Failed to load employee');
-          navigate(-1);
+          navigate(`/workspace/${workspaceId}/employees`);
         }
       }
     };
 
-    fetchEmployee();
+    loadEmployee();
     return () => {
       active = false;
     };
-  }, [employeeId, navigate]);
+  }, [employeeId, workspaceId, requestKey, navigate]);
+
+  const handleEditSuccess = useCallback(async () => {
+    setShowEditForm(false);
+    try {
+      await fetchEmployee();
+    } catch (error) {
+      console.error('Failed to refresh employee:', error);
+    }
+  }, [fetchEmployee]);
+
+  const handleEditCancel = useCallback(() => {
+    setShowEditForm(false);
+  }, []);
 
   if (isLoading) {
     return (
@@ -58,7 +93,7 @@ export default function EmployeeDetailPage() {
   return (
     <div>
       <button
-        onClick={() => navigate(-1)}
+        onClick={() => navigate(`/workspace/${workspaceId}/employees`)}
         className="flex items-center gap-2 text-brand-600 hover:text-brand-700 mb-6 font-medium"
       >
         <ArrowLeft size={20} />
@@ -66,6 +101,29 @@ export default function EmployeeDetailPage() {
       </button>
 
       <h1 className="text-3xl font-bold text-gray-900 mb-8">{employee.full_name}</h1>
+
+      {showEditForm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-lg shadow-xl max-w-2xl w-full max-h-[90vh] overflow-auto">
+            <div className="sticky top-0 bg-white border-b border-gray-200 px-6 py-4 flex items-center justify-between">
+              <h2 className="text-xl font-semibold text-gray-900">Edit Employee</h2>
+              <button
+                onClick={handleEditCancel}
+                className="text-gray-500 hover:text-gray-700"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="p-6">
+              <EmployeeForm
+                employeeId={employeeId}
+                onSuccess={handleEditSuccess}
+                onCancel={handleEditCancel}
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Main Details */}
@@ -83,11 +141,11 @@ export default function EmployeeDetailPage() {
                 </div>
                 <div>
                   <p className="text-gray-600 text-sm">Email</p>
-                  <p className="font-medium text-gray-900">{employee.email}</p>
+                  <p className="font-medium text-gray-900">{employee.email || '—'}</p>
                 </div>
                 <div>
                   <p className="text-gray-600 text-sm">Designation</p>
-                  <p className="font-medium text-gray-900">{employee.designation}</p>
+                  <p className="font-medium text-gray-900">{employee.designation || '—'}</p>
                 </div>
                 <div>
                   <p className="text-gray-600 text-sm">Base Salary</p>
@@ -96,7 +154,9 @@ export default function EmployeeDetailPage() {
                 <div>
                   <p className="text-gray-600 text-sm">Joining Date</p>
                   <p className="font-medium text-gray-900">
-                    {new Date(employee.joining_date).toLocaleDateString('en-IN')}
+                    {employee.joining_date
+                      ? new Date(employee.joining_date).toLocaleDateString('en-IN')
+                      : '—'}
                   </p>
                 </div>
                 {employee.dob && (
@@ -151,10 +211,23 @@ export default function EmployeeDetailPage() {
 
         {/* Sidebar */}
         <div>
-          {/* Leave Balance - Coming in Phase 4 */}
+          {/* Leave Balance */}
           <div className="bg-white rounded-lg shadow p-6 mb-6">
             <h3 className="font-semibold text-gray-900 mb-4">Leave Balance</h3>
-            <p className="text-gray-600 text-sm">Leave tracking coming in Phase 4</p>
+            {leaveBalance.length === 0 ? (
+              <p className="text-gray-600 text-sm">No leave types configured</p>
+            ) : (
+              <div className="space-y-2 text-sm">
+                {leaveBalance.map((lt) => (
+                  <div key={lt.id} className="flex justify-between">
+                    <span className="text-gray-700">{lt.name}</span>
+                    <span className="font-medium text-gray-900">
+                      {lt.available_days} / {lt.max_days_per_year}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Quick Actions */}
@@ -162,15 +235,16 @@ export default function EmployeeDetailPage() {
             <h3 className="font-semibold text-gray-900 mb-4">Quick Actions</h3>
             <div className="space-y-2">
               <button
-                onClick={() => navigate(`/workspace/${window.location.pathname.split('/')[2]}/employees/${employeeId}/edit`)}
+                onClick={() => setShowEditForm(true)}
                 className="w-full text-left px-4 py-2 text-blue-600 hover:bg-blue-50 rounded-lg text-sm font-medium"
               >
                 Edit Employee
               </button>
               <button
+                onClick={() => navigate(`/workspace/${workspaceId}/payroll`)}
                 className="w-full text-left px-4 py-2 text-blue-600 hover:bg-blue-50 rounded-lg text-sm font-medium"
               >
-                View Payslips
+                View Payroll Runs
               </button>
             </div>
           </div>

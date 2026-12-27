@@ -1,13 +1,35 @@
 import { useNavigate } from 'react-router-dom';
-import { LogOut, Menu, ChevronDown } from 'lucide-react';
+import { LogOut, ChevronDown } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export default function Navbar() {
   const navigate = useNavigate();
   const { user, currentWorkspace, workspaces, logout, switchWorkspace } = useAuth();
   const [showWorkspaceMenu, setShowWorkspaceMenu] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const menuContainerRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(event.target)) {
+        setShowWorkspaceMenu(false);
+        setShowUserMenu(false);
+      }
+    };
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
+        setShowWorkspaceMenu(false);
+        setShowUserMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, []);
 
   const handleLogout = () => {
     logout();
@@ -35,12 +57,15 @@ export default function Navbar() {
         </div>
 
         {/* Right side menu */}
-        <div className="flex items-center gap-6">
+        <div ref={menuContainerRef} className="flex items-center gap-6">
           {/* Workspace switcher */}
           {workspaces.length > 1 && (
             <div className="relative">
               <button
-                onClick={() => setShowWorkspaceMenu(!showWorkspaceMenu)}
+                onClick={() => {
+                  setShowWorkspaceMenu((open) => !open);
+                  setShowUserMenu(false);
+                }}
                 className="flex items-center gap-2 text-gray-700 hover:text-gray-900 text-sm"
               >
                 Switch <ChevronDown size={16} />
@@ -68,7 +93,10 @@ export default function Navbar() {
           {/* User menu */}
           <div className="relative">
             <button
-              onClick={() => setShowUserMenu(!showUserMenu)}
+              onClick={() => {
+                setShowUserMenu((open) => !open);
+                setShowWorkspaceMenu(false);
+              }}
               className="flex items-center gap-2 text-gray-700 hover:text-gray-900"
             >
               <div className="w-8 h-8 rounded-full bg-brand-600 flex items-center justify-center text-white text-sm font-medium">

@@ -3,7 +3,7 @@
  * Tests database schema, RLS isolation, and payroll calculations
  */
 
-import pool from "../db/pool.js";
+import pool, { queryWithContext } from "../db/pool.js";
 import { createTestWorkspace, deleteTestWorkspace } from "../db/fixtures.js";
 import {
   calculatePF,
@@ -123,9 +123,12 @@ async function testRLSIsolation() {
     console.log(`  ✓ Created workspace 1: ${ws1.workspace.id}`);
     console.log(`  ✓ Created workspace 2: ${ws2.workspace.id}`);
 
-    // Query WS1 employees with RLS context
-    await pool.query(`SET app.workspace_id = '${ws1.workspace.id}'`);
-    const ws1Emps = await pool.query("SELECT id FROM employees");
+    // Query WS1 employees with transaction-local RLS context
+    const ws1Emps = await queryWithContext(
+      "SELECT id FROM employees",
+      [],
+      ws1.workspace.id
+    );
     console.log(`  ✓ WS1 sees ${ws1Emps.rows.length} employees (own only)`);
 
     if (ws1Emps.rows.length !== 3) {
@@ -134,9 +137,12 @@ async function testRLSIsolation() {
       );
     }
 
-    // Query WS2 employees with RLS context
-    await pool.query(`SET app.workspace_id = '${ws2.workspace.id}'`);
-    const ws2Emps = await pool.query("SELECT id FROM employees");
+    // Query WS2 employees with transaction-local RLS context
+    const ws2Emps = await queryWithContext(
+      "SELECT id FROM employees",
+      [],
+      ws2.workspace.id
+    );
     console.log(`  ✓ WS2 sees ${ws2Emps.rows.length} employees (own only)`);
 
     if (ws2Emps.rows.length !== 3) {
@@ -302,11 +308,19 @@ async function testDeductionFormulas() {
       throw new Error(`ESIC at threshold wrong: got ₹${esic2}, expected 0`);
     }
 
-    // Income Tax Calculation
+    // Income Tax Calculation (FY 2024-25 new regime with 87A rebate, surcharge, 4% cess)
     const tax1 = calculateIncomeTax(500000 * 12, "new");
     console.log(
-      `  ✓ Annual Tax on ₹60L (new regime): ₹${tax1} (expected: ~₹21,000)`
+      `  ✓ Annual Tax on ₹60L (new regime): ₹${tax1} (expected: ₹16,78,820)`
     );
+    if (tax1 !== 1678820) {
+      throw new Error(`Tax on ₹60L wrong: got ₹${tax1}, expected ₹1678820`);
+    }
+
+    const taxRebate = calculateIncomeTax(700000, "new");
+    if (taxRebate !== 0) {
+      throw new Error(`Tax on ₹7L (87A rebate) wrong: got ₹${taxRebate}, expected 0`);
+    }
 
     const tax2 = calculateIncomeTax(0, "new");
     console.log(`  ✓ Annual Tax on ₹0: ₹${tax2} (expected: 0)`);
@@ -330,9 +344,10 @@ async function testPayrollSettings() {
     const ws = await createTestWorkspace("Settings-Test");
 
     // Get settings
-    const settingsResult = await pool.query(
+    const settingsResult = await queryWithContext(
       `SELECT * FROM payroll_settings WHERE workspace_id = $1`,
-      [ws.workspace.id]
+      [ws.workspace.id],
+      ws.workspace.id
     );
 
     if (settingsResult.rows.length === 0) {
@@ -346,16 +361,17 @@ async function testPayrollSettings() {
     console.log(`    - Tax Regime: ${settings.tax_regime}`);
 
     // Update settings
-    const updateResult = await pool.query(
+    const updateResult = await queryWithContext(
       `UPDATE payroll_settings 
        SET pf_percentage = 10, tax_regime = 'old' 
        WHERE workspace_id = $1 
        RETURNING *`,
-      [ws.workspace.id]
+      [ws.workspace.id],
+      ws.workspace.id
     );
 
     const updated = updateResult.rows[0];
-    if (updated.pf_percentage !== 10 || updated.tax_regime !== "old") {
+    if (Number(updated.pf_percentage) !== 10 || updated.tax_regime !== "old") {
       throw new Error("Settings update failed");
     }
     console.log(`  ✓ Settings updated successfully`);
